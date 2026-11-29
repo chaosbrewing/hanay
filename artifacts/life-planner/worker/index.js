@@ -31,9 +31,14 @@ export default {
 
     const target = new URL(incoming.pathname + incoming.search, env.API_ORIGIN);
     const headers = new Headers(request.headers);
+    // Never pass on x-hanay-* headers a visitor sent; only the values set below are trusted.
+    for (const name of [...headers.keys()]) if (name.startsWith("x-hanay-")) headers.delete(name);
     headers.set("x-forwarded-host", incoming.host);
     headers.set("x-forwarded-proto", "https");
     headers.set("x-hanay-client-ip", ip);
+    // Proves to the API that the address above came from this Worker. The API ignores the address
+    // unless this matches its HANAY_EDGE_SECRET, so a direct caller cannot choose its own bucket.
+    if (env.HANAY_EDGE_SECRET) headers.set("x-hanay-edge-secret", env.HANAY_EDGE_SECRET);
 
     return fetch(
       new Request(target, {

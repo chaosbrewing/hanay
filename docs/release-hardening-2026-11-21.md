@@ -31,7 +31,15 @@ After the zod 4 migration all 3 remaining findings are in the Expo mobile build 
 
 - API: 300 requests a minute per caller overall, 60 a minute for planner saves, 60 for calendar writes, 10 for starting Google sign-in. Counters are in memory, so on serverless hosting each instance counts separately.
 - Worker: 120 requests a minute per visitor address to `/api/*`, using Cloudflare's rate limit binding; `/api/healthz` is exempt.
-- The Worker passes the visitor's address as `x-hanay-client-ip`; the API accepts only a plain address from it.
+- The Worker passes the visitor's address as `x-hanay-client-ip` plus a shared secret in `x-hanay-edge-secret`. The API accepts the address only when the secret matches `HANAY_EDGE_SECRET` (and the address is a plain address). The API is also reachable directly, so without the secret check a caller could choose its own bucket. The Worker drops any `x-hanay-*` headers a visitor sends. On Vercel the API trusts one proxy hop for `req.ip`.
+
+## Review fixes (branch `fix/review-f1-f3`)
+
+From the foresight review of 2026-11-29:
+- **F1:** `PUT /api/planner/state` accepts bodies up to 4 MB (Vercel's cap is about 4.5 MB); all other routes keep the 100 KB default. Oversized bodies get a 413 with a clear message instead of a generic error. The web app does not yet show a "not synced, export a backup" notice for this case.
+- **F2:** edge-secret check described above. Rollout order: set the secret in the Worker and redeploy it, then set it on Vercel and redeploy the API. Until the Vercel variable is set, callers are counted by connection address, which behind the Worker means shared buckets.
+- **F3:** the unauthenticated Clerk Frontend API proxy (`/api/__clerk`) was removed. The web app uses `clerk.hanay.today` directly.
+- Also added: a final error handler that returns fixed JSON and logs only the error class, so database errors (which can contain the encrypted payload and account id) are not logged.
 
 ## Re-running the checks
 

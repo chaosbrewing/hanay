@@ -6,14 +6,14 @@ import { publishableKeyFromHost } from "@clerk/shared/keys";
 import router from "./routes";
 import { logger } from "./lib/logger";
 import { buildCorsOptions } from "./lib/corsPolicy";
-import { createRateLimiter, securityHeaders } from "./lib/security";
-import {
-  CLERK_PROXY_PATH,
-  clerkProxyMiddleware,
-  getClerkProxyHost,
-} from "./middlewares/clerkProxyMiddleware";
+import { apiErrorHandler, createRateLimiter, securityHeaders } from "./lib/security";
+import { getClerkProxyHost } from "./lib/clerkHost";
 
 const app: Express = express();
+
+// On Vercel the platform sets x-forwarded-for itself, so the last hop is the real caller. Elsewhere
+// (local runs) do not trust it, since any client could forge it.
+if (process.env.VERCEL) app.set("trust proxy", 1);
 
 app.use(
   pinoHttp({
@@ -35,7 +35,6 @@ app.use(
   }),
 );
 app.use(securityHeaders());
-app.use(CLERK_PROXY_PATH, clerkProxyMiddleware());
 app.use(cors(buildCorsOptions(process.env.CORS_ALLOWED_ORIGINS)));
 
 // Limits are per caller and per instance; the Cloudflare Worker in front applies an edge limit too.
@@ -57,6 +56,12 @@ app.use(
   createRateLimiter({ name: "calendar-write", windowMs: 60_000, max: 60, skip: (req) => !isWrite(req) }),
 );
 
+// The planner is saved as one encrypted blob that grows with use (base64 adds about a third), so the
+// default 100 KB body limit would start rejecting saves for long-time users. Vercel's own request cap
+// (about 4.5 MB) is the hard ceiling, so stay just under it. Every other route keeps the small default.
+// This parser must come first: a body that is already parsed is not parsed again.
+export const PLANNER_BODY_LIMIT = "4mb";
+app.use("/api/planner/state", express.json({ limit: PLANNER_BODY_LIMIT }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -70,5 +75,7 @@ app.use(
 );
 
 app.use("/api", router);
+
+app.use(apiErrorHandler);
 
 export default app;
