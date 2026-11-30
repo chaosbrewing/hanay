@@ -28,6 +28,8 @@ export function usePlannerVault(data: Data, setData: Dispatch<SetStateAction<Dat
   const [unlocked, setUnlocked] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   const [syncStatus, setSyncStatus] = useState<'ready' | 'syncing' | 'offline' | 'queued' | 'error'>('ready');
+  const [tooLarge, setTooLarge] = useState(false);
+  const tooLargeAtRef = useRef(0);
   const [recovery, setRecovery] = useState<Recovery | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -91,6 +93,7 @@ export function usePlannerVault(data: Data, setData: Dispatch<SetStateAction<Dat
       mutateRef.current({ data: { expectedRevision: revisionRef.current, payload } }, {
         onSuccess: result => {
           if (generation !== epoch.current || !readyRef.current || result.revision < revisionRef.current) return;
+          tooLargeAtRef.current = 0; setTooLarge(false);
           revisionRef.current = result.revision; basePayloadRef.current = result.payload;
           lastSavedJsonRef.current = serialized;
           // Do not replace newer edits with an older save's response.
@@ -99,8 +102,13 @@ export function usePlannerVault(data: Data, setData: Dispatch<SetStateAction<Dat
           void client.invalidateQueries({ queryKey: getGetPlannerStateQueryKey() });
           void client.invalidateQueries({ queryKey: getListPlannerVersionsQueryKey() });
         },
-        onError: () => {
+        onError: error => {
           if (generation !== epoch.current) return;
+          // 413: the planner is too big for the server. Local data is already cached; stop retrying
+          // until it shrinks (or the user presses Sync), and tell them to export a backup.
+          if ((error as { status?: number } | null)?.status === 413) {
+            tooLargeAtRef.current = serialized.length; setTooLarge(true);
+          } else { tooLargeAtRef.current = 0; setTooLarge(false); }
           setSyncStatus('error');
           void client.invalidateQueries({ queryKey: getGetPlannerStateQueryKey() });
         },
@@ -111,6 +119,8 @@ export function usePlannerVault(data: Data, setData: Dispatch<SetStateAction<Dat
     if (!unlocked || !readyRef.current || saveMutation.isPending || !online) return;
     const json = JSON.stringify(data);
     if (json === lastSavedJsonRef.current || json === lastAttemptedJsonRef.current) return;
+    // Rejected as too large: only retry on its own once the planner has gotten smaller.
+    if (tooLargeAtRef.current && json.length >= tooLargeAtRef.current) return;
     setSyncStatus('queued');
     const timer = setTimeout(() => void saveEncrypted(data), 850);
     return () => clearTimeout(timer);
@@ -265,8 +275,8 @@ export function usePlannerVault(data: Data, setData: Dispatch<SetStateAction<Dat
   };
   return { ownerId, plannerState, saveMutation: { ...saveMutation, isPending: saveMutation.isPending || busy },
     passphrase, setPassphrase, passphraseAgain, setPassphraseAgain,
-    passphraseError, unlocked, online, syncStatus, recovery, busy, unlockPlanner, acceptRecovery, lockPlanner,
+    passphraseError, unlocked, online, syncStatus, tooLarge, recovery, busy, unlockPlanner, acceptRecovery, lockPlanner,
     checkpointBeforeReplace, restorePreImport, cryptoKeyRef, readyRef,
     hasCache: hasStoredCache(ownerId),
-    syncNow: () => { lastAttemptedJsonRef.current = ''; void saveEncrypted(dataRef.current); } };
+    syncNow: () => { lastAttemptedJsonRef.current = ''; tooLargeAtRef.current = 0; void saveEncrypted(dataRef.current); } };
 }

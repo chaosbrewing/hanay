@@ -6,7 +6,12 @@ import { publishableKeyFromHost } from "@clerk/shared/keys";
 import router from "./routes";
 import { logger } from "./lib/logger";
 import { buildCorsOptions } from "./lib/corsPolicy";
-import { apiErrorHandler, createRateLimiter, securityHeaders } from "./lib/security";
+import {
+  apiErrorHandler,
+  createRateLimiter,
+  parseLargeBodyIfCredentialed,
+  securityHeaders,
+} from "./lib/security";
 import { getClerkProxyHost } from "./lib/clerkHost";
 
 const app: Express = express();
@@ -59,9 +64,14 @@ app.use(
 // The planner is saved as one encrypted blob that grows with use (base64 adds about a third), so the
 // default 100 KB body limit would start rejecting saves for long-time users. Vercel's own request cap
 // (about 4.5 MB) is the hard ceiling, so stay just under it. Every other route keeps the small default.
-// This parser must come first: a body that is already parsed is not parsed again.
+// This parser must come first: a body that is already parsed is not parsed again. It only runs for
+// requests that carry a credential, so an anonymous caller cannot make the API buffer 4 MB; those fall
+// through to the 100 KB default parser and get a 413 or, for small bodies, the route's 401.
 export const PLANNER_BODY_LIMIT = "4mb";
-app.use("/api/planner/state", express.json({ limit: PLANNER_BODY_LIMIT }));
+app.use(
+  "/api/planner/state",
+  parseLargeBodyIfCredentialed(express.json({ limit: PLANNER_BODY_LIMIT })),
+);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 

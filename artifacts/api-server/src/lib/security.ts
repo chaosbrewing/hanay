@@ -54,7 +54,24 @@ export function clientKey(
   return req.ip || "unknown";
 }
 
-type ErrorWithStatus = { status?: unknown; type?: unknown };
+/**
+ * Cheap pre-check, not authentication: does the request carry a Clerk credential at all (a Bearer
+ * token or a session cookie)? It lets the API refuse to buffer a large body from a caller that has
+ * no credential. The real verification still happens in clerkMiddleware and the route.
+ */
+export function hasCredential(req: Pick<Request, "headers">): boolean {
+  const auth = headerValue(req.headers.authorization);
+  if (auth && /^Bearer\s+\S+/i.test(auth)) return true;
+  const cookie = headerValue(req.headers.cookie);
+  return Boolean(cookie && /(?:^|;\s*)__session(?:_[A-Za-z0-9]+)?=[^;\s]/.test(cookie));
+}
+
+/** Applies `parser` only to requests that carry a credential; others fall through to the default parser. */
+export function parseLargeBodyIfCredentialed(parser: RequestHandler): RequestHandler {
+  return (req, res, next) => (hasCredential(req) ? parser(req, res, next) : next());
+}
+
+type ErrorWithStatus ={ status?: unknown; type?: unknown };
 
 /**
  * Last-resort error handler. It answers with a fixed JSON body and logs only the error's class and the

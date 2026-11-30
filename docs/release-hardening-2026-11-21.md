@@ -36,7 +36,7 @@ After the zod 4 migration all 3 remaining findings are in the Expo mobile build 
 ## Review fixes (branch `fix/review-f1-f3`)
 
 From the foresight review of 2026-11-29:
-- **F1:** `PUT /api/planner/state` accepts bodies up to 4 MB (Vercel's cap is about 4.5 MB); all other routes keep the 100 KB default. Oversized bodies get a 413 with a clear message instead of a generic error. The web app does not yet show a "not synced, export a backup" notice for this case.
+- **F1:** `PUT /api/planner/state` accepts bodies up to 4 MB (Vercel's cap is about 4.5 MB); all other routes keep the 100 KB default. Oversized bodies get a 413 with a clear message instead of a generic error. The 4 MB parser only runs for requests that carry a Bearer token or Clerk session cookie (a cheap pre-check, not authentication); anonymous callers fall through to the 100 KB default, so they cannot make the API buffer 4 MB. The web app shows "Too large to sync · export a backup" on a 413, keeps the local encrypted copy, and stops auto-retrying until the planner gets smaller or the user presses Sync.
 - **F2:** edge-secret check described above. Rollout order: set the secret in the Worker and redeploy it, then set it on Vercel and redeploy the API. Until the Vercel variable is set, callers are counted by connection address, which behind the Worker means shared buckets.
 - **F3:** the unauthenticated Clerk Frontend API proxy (`/api/__clerk`) was removed. The web app uses `clerk.hanay.today` directly.
 - Also added: a final error handler that returns fixed JSON and logs only the error class, so database errors (which can contain the encrypted payload and account id) are not logged.

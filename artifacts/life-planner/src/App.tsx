@@ -191,7 +191,7 @@ function PlannerApp(){
   const [backupPwError,setBackupPwError]=useState('');
   const vault=usePlannerVault(data,setData,()=>{setData(starter());setModal(null);setSearch('');setBackupCandidate(null);clearCalendarDraft();setLocation(plannerPath('/'));});
   const {ownerId,plannerState,saveMutation,passphrase,setPassphrase,passphraseAgain,setPassphraseAgain,
-    passphraseError,unlocked,online,syncStatus,unlockPlanner,lockPlanner,syncNow,cryptoKeyRef,readyRef}=vault;
+    passphraseError,unlocked,online,syncStatus,tooLarge,unlockPlanner,lockPlanner,syncNow,cryptoKeyRef,readyRef}=vault;
   const [selectedRevision,setSelectedRevision]=useState<number|null>(null);
   const [historyMessage,setHistoryMessage]=useState('');
   const [notificationPermission,setNotificationPermission]=useState<NotificationPermission|'unsupported'>(()=>typeof Notification==='undefined'?'unsupported':Notification.permission);
@@ -567,7 +567,7 @@ function PlannerApp(){
   const {user:clerkUser}=useUser();
   const firstName=clerkUser?.firstName?.trim()||'';
   const todayNotes=data.notes.filter(n=>n.date===today());
-  const statusLabel=syncStatus==='syncing'?'Saving encrypted changes':syncStatus==='ready'?'Synced securely':syncStatus==='offline'?'Offline · saved here':syncStatus==='error'?'Sync needs attention':'Changes waiting to sync';
+  const statusLabel=syncStatus==='syncing'?'Saving encrypted changes':syncStatus==='ready'?'Synced securely':syncStatus==='offline'?'Offline · saved here':syncStatus==='error'?(tooLarge?'Too large to sync · export a backup':'Sync needs attention'):'Changes waiting to sync';
   const shell=(children:ReactNode)=>(
     <div className="app-frame">
       <aside className="sidebar">
