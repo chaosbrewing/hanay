@@ -49,7 +49,7 @@ export function usePlannerVault(data: Data, setData: Dispatch<SetStateAction<Dat
   const invalidate = useCallback(() => { epoch.current++; readyRef.current = false; cryptoKeyRef.current = null; }, []);
   useEffect(() => () => invalidate(), [invalidate]);
   useEffect(() => {
-    const changed = () => { userLockedRef.current = false; invalidate(); setUnlocked(false); setRecovery(null); setPassphrase(''); setPassphraseAgain(''); onLockRef.current(); };
+    const changed = () => { userLockedRef.current = false; setAutoTriedFor(''); invalidate(); setUnlocked(false); setRecovery(null); setPassphrase(''); setPassphraseAgain(''); onLockRef.current(); };
     window.addEventListener('daybook:account-change', changed);
     return () => window.removeEventListener('daybook:account-change', changed);
   }, [invalidate]);

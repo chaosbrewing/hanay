@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { test, expect } from '@playwright/test';
 
-const passphrase = process.env.E2E_PLANNER_PASSPHRASE;
+// A fresh account opens on its own with a device-held key; read it from the browser after sign-in.
+let passphrase;
 
 async function decryptSnapshot(payload) {
   const material = await webcrypto.subtle.importKey(
@@ -42,7 +43,12 @@ async function signIn(page) {
   await expect(password).toBeVisible();
   await password.fill(process.env.E2E_USER_PASSWORD);
   await page.getByRole('button', { name: /continue|sign in/i }).click();
-  await expect(page.getByTestId('input-encryption-passphrase')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('link', { name: 'Habits', exact: true })).toBeVisible({ timeout: 60_000 });
+  passphrase = await page.evaluate(() => {
+    const name = Object.keys(localStorage).find((key) => key.startsWith('hanay.autokey.v1.'));
+    return name ? localStorage.getItem(name) : null;
+  });
+  assert.ok(passphrase, 'expected an automatic device key after first sign-in');
 }
 
 async function createHabit(page, { title, measurable = false }) {
@@ -96,9 +102,6 @@ test('signed-in web user creates and edits binary and measurable habits and sync
   await page.route('**/api/planner/versions**', (route) => route.fulfill({ json: [] }));
 
   await signIn(page);
-  await page.getByTestId('input-encryption-passphrase').fill(passphrase);
-  await page.getByTestId('input-encryption-passphrase-confirm').fill(passphrase);
-  await page.getByRole('button', { name: /set up and continue/i }).click();
   await expect(page.getByRole('link', { name: 'Habits', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Habits', exact: true }).click();
 
