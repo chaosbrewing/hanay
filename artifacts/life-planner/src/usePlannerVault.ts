@@ -221,6 +221,8 @@ export function usePlannerVault(data: Data, setData: Dispatch<SetStateAction<Dat
         localStorage.removeItem('daybook.local.v1');
       }
       setPassphrase(''); setPassphraseAgain('');
+      // A typed secret opened the data, so a different stored device key does not belong to it.
+      if (!auto) { try { const stale = readAutoKey(localStorage, ownerId); if (stale && stale !== pass) clearAutoKey(localStorage, ownerId); } catch { /* storage unavailable */ } }
       succeeded = true;
     } catch (error) {
       cryptoKeyRef.current = null; readyRef.current = false;
@@ -237,6 +239,7 @@ export function usePlannerVault(data: Data, setData: Dispatch<SetStateAction<Dat
   // as a passphrase account or a new device, falls through to the normal passphrase prompt.
   const [autoTriedFor, setAutoTriedFor] = useState('');
   const [autoBusy, setAutoBusy] = useState(false);
+  const [newKeyNotice, setNewKeyNotice] = useState(false);
   const userLockedRef = useRef(false);
   const unlockWithRef = useRef(unlockWith); unlockWithRef.current = unlockWith;
   const deviceKey = (): string | null => { try { return readAutoKey(localStorage, ownerId); } catch { return null; } };
@@ -254,8 +257,13 @@ export function usePlannerVault(data: Data, setData: Dispatch<SetStateAction<Dat
         let key = deviceKey();
         if (!key) { const made = getOrCreateAutoKey(localStorage, ownerId); key = made.key; created = made.created; }
         const ok = await unlockWithRef.current(key, true);
-        if (!ok && created) clearAutoKey(localStorage, ownerId);
-      } catch { if (created) clearAutoKey(localStorage, ownerId); }
+        // Once the cache has been written with the new key, that key is the only way to read it: keep it.
+        if (!ok && created && !hasStoredCache(ownerId)) clearAutoKey(localStorage, ownerId);
+        if (ok && created) {
+          setNewKeyNotice(true);
+          try { void navigator.storage?.persist?.(); } catch { /* best effort */ }
+        }
+      } catch { if (created && !hasStoredCache(ownerId)) clearAutoKey(localStorage, ownerId); }
       finally { setAutoBusy(false); }
     })();
   }, [canAuto, ownerId]);
@@ -321,7 +329,7 @@ export function usePlannerVault(data: Data, setData: Dispatch<SetStateAction<Dat
   return { ownerId, plannerState, saveMutation: { ...saveMutation, isPending: saveMutation.isPending || busy },
     passphrase, setPassphrase, passphraseAgain, setPassphraseAgain,
     passphraseError, unlocked, online, syncStatus, tooLarge,
-    autoPending: canAuto || autoBusy, hasDeviceKey: !!storedKey, deviceKey, unlockOnDevice, recovery, busy, unlockPlanner, acceptRecovery, lockPlanner,
+    autoPending: canAuto || autoBusy, hasDeviceKey: !!storedKey, deviceKey, newKeyNotice, dismissKeyNotice: () => setNewKeyNotice(false), unlockOnDevice, recovery, busy, unlockPlanner, acceptRecovery, lockPlanner,
     checkpointBeforeReplace, restorePreImport, cryptoKeyRef, readyRef,
     hasCache: hasStoredCache(ownerId),
     syncNow: () => { lastAttemptedJsonRef.current = ''; tooLargeAtRef.current = 0; void saveEncrypted(dataRef.current); } };

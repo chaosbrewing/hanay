@@ -47,6 +47,8 @@ New accounts no longer choose a passphrase. On first open the web app creates a 
 
 Trade-offs to be aware of: the key sits next to the offline cache, so it protects data on the server, not on this device; clearing browser data loses the key (the cloud copy then needs the recovery key or an exported backup); and anyone with the key can read the planner. Covered by unit tests for the key store; the unlock flow itself has no browser test yet.
 
+Review fixes (foresight review of PR #5): a failed first unlock no longer deletes a key once the local cache has been written with it; unlocking with a typed passphrase removes a stored device key that does not match the data; and after first setup a "Save your recovery key" banner (copy, download, dismiss) is shown and the browser is asked to keep storage persistent. Still open from that review: Lock is cosmetic for device-key accounts (F3), the e2e specs that expect the passphrase field on a fresh account need updating (F5), the auto-unlock tries once per page load (F6), the two-browser first-setup conflict (F7), and stale passphrase copy (F8).
+
 ## Re-running the checks
 
 ```
