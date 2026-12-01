@@ -41,6 +41,12 @@ From the foresight review of 2026-11-29:
 - **F3:** the unauthenticated Clerk Frontend API proxy (`/api/__clerk`) was removed. The web app uses `clerk.hanay.today` directly.
 - Also added: a final error handler that returns fixed JSON and logs only the error class, so database errors (which can contain the encrypted payload and account id) are not logged.
 
+## Automatic encryption key (no passphrase at onboarding)
+
+New accounts no longer choose a passphrase. On first open the web app creates a random 32-byte key, keeps it in this browser's localStorage (`hanay.autokey.v1.<account id>`), and uses it exactly like a passphrase (same PBKDF2 and AES-GCM envelope, so stored data and backups are unchanged and the server still holds ciphertext only). Existing accounts and new devices still see the passphrase prompt; the automatic key is entered there as the passphrase, and Settings shows it under "Show recovery key". "Lock planner" keeps the planner locked until "Unlock on this device" is pressed.
+
+Trade-offs to be aware of: the key sits next to the offline cache, so it protects data on the server, not on this device; clearing browser data loses the key (the cloud copy then needs the recovery key or an exported backup); and anyone with the key can read the planner. Covered by unit tests for the key store; the unlock flow itself has no browser test yet.
+
 ## Re-running the checks
 
 ```

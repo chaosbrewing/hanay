@@ -5,6 +5,7 @@ import { getGetPlannerStateQueryKey, getListPlannerVersionsQueryKey, useGetPlann
 import type { EncryptedPlannerPayload } from '@workspace/api-client-react';
 import type { ReleaseTwoPlannerData as Data } from './lib/planner-model';
 import { decryptSnapshot, deriveKey, encryptSnapshot, randomBase64 } from './planner-crypto';
+import { clearAutoKey, getOrCreateAutoKey, readAutoKey } from './planner-autokey';
 import { LEGACY_CACHE_KEY, accountCacheKey, preImportKey, preserveRecoveryCopies, readAccountCache,
   readLegacyCache, reconcilePlannerCopies, writeAccountCache } from './planner-cache';
 
@@ -48,7 +49,7 @@ export function usePlannerVault(data: Data, setData: Dispatch<SetStateAction<Dat
   const invalidate = useCallback(() => { epoch.current++; readyRef.current = false; cryptoKeyRef.current = null; }, []);
   useEffect(() => () => invalidate(), [invalidate]);
   useEffect(() => {
-    const changed = () => { invalidate(); setUnlocked(false); setRecovery(null); setPassphrase(''); setPassphraseAgain(''); onLockRef.current(); };
+    const changed = () => { userLockedRef.current = false; invalidate(); setUnlocked(false); setRecovery(null); setPassphrase(''); setPassphraseAgain(''); onLockRef.current(); };
     window.addEventListener('daybook:account-change', changed);
     return () => window.removeEventListener('daybook:account-change', changed);
   }, [invalidate]);
@@ -164,40 +165,43 @@ export function usePlannerVault(data: Data, setData: Dispatch<SetStateAction<Dat
     return () => { cancelled = true; };
   }, [plannerState.data?.revision, unlocked, data, openRecovery, persistLocal, setData]);
 
-  const unlockPlanner = async (event: FormEvent) => {
-    event.preventDefault(); setPassphraseError('');
-    if (busyRef.current || !ownerId) return;
-    if (passphrase.length < 10) { setPassphraseError('Use your separate passphrase (at least 10 characters).'); return; }
+  // `auto` is the device-held key path: no length/repeat checks, and failures stay silent so the
+  // normal passphrase prompt can take over. Returns whether the planner was opened (or sent to recovery).
+  const unlockWith = async (pass: string, auto = false): Promise<boolean> => {
+    setPassphraseError('');
+    if (busyRef.current || !ownerId) return false;
+    if (!auto && pass.length < 10) { setPassphraseError('Use your separate passphrase (at least 10 characters).'); return false; }
+    let succeeded = false;
     busyRef.current = true; setBusy(true);
     const generation = epoch.current;
     try {
       const cache = readAccountCache(localStorage, ownerId);
       const legacy = cache ? null : readLegacyCache(localStorage);
       // Legacy caches lack ownership: require explicit recovery before attributing them.
-      if (legacy && !window.confirm('This browser has an older encrypted offline copy without account ownership. Continue only if it belongs to this account. It will be preserved for recovery.')) return;
+      if (legacy && !window.confirm('This browser has an older encrypted offline copy without account ownership. Continue only if it belongs to this account. It will be preserved for recovery.')) return false;
       const refreshed = navigator.onLine ? await plannerState.refetch() : null;
-      if (generation !== epoch.current) return;
+      if (generation !== epoch.current) return false;
       const remote = refreshed?.data ?? (!navigator.onLine ? undefined : plannerState.data);
       const localPayload = cache?.payload ?? legacy;
       if (!remote && !localPayload) throw new Error('Reconnect before setting up encryption. No offline copy is available.');
       const cloudPayload = refreshed?.isError ? undefined : remote?.payload;
       if (!cloudPayload && !localPayload && localStorage.getItem('daybook.local.v1')
-        && !window.confirm('This browser has an older unencrypted planner without account ownership. Use it for this account only if it is yours.')) return;
+        && !window.confirm('This browser has an older unencrypted planner without account ownership. Use it for this account only if it is yours.')) return false;
       const salt = cloudPayload?.salt ?? localPayload?.salt ?? randomBase64(32);
-      if (!cloudPayload && !localPayload && passphrase !== passphraseAgain) throw new Error('Those passphrases do not match.');
-      const key = await deriveKey(passphrase, salt);
+      if (!auto && !cloudPayload && !localPayload && pass !== passphraseAgain) throw new Error('Those passphrases do not match.');
+      const key = await deriveKey(pass, salt);
       const cloud = cloudPayload ? await decryptSnapshot(cloudPayload, key) : null;
       let local: Data | null = null;
       let base: Data | null = null;
       if (localPayload) {
-        const localKey = localPayload.salt === salt ? key : await deriveKey(passphrase, localPayload.salt);
+        const localKey = localPayload.salt === salt ? key : await deriveKey(pass, localPayload.salt);
         local = await decryptSnapshot(localPayload, localKey);
         if (cache?.basePayload) {
-          const baseKey = cache.basePayload.salt === salt ? key : await deriveKey(passphrase, cache.basePayload.salt);
+          const baseKey = cache.basePayload.salt === salt ? key : await deriveKey(pass, cache.basePayload.salt);
           base = await decryptSnapshot(cache.basePayload, baseKey);
         }
       }
-      if (generation !== epoch.current) return;
+      if (generation !== epoch.current) return false;
       cryptoKeyRef.current = key; saltRef.current = salt;
       revisionRef.current = cloudPayload ? remote?.revision ?? 0 : cache?.baseRevision ?? 0;
       basePayloadRef.current = cloudPayload ?? cache?.basePayload;
@@ -211,17 +215,57 @@ export function usePlannerVault(data: Data, setData: Dispatch<SetStateAction<Dat
         if (legacy) preserveRecoveryCopies(localStorage, ownerId, legacy);
         // Persist BEFORE making the snapshot editable or removing any legacy state.
         await persistLocal(restored);
-        if (generation !== epoch.current) return;
+        if (generation !== epoch.current) return false;
         setData(restored); readyRef.current = true; setUnlocked(true);
         setSyncStatus(cloud ? 'ready' : navigator.onLine ? 'queued' : 'offline');
         localStorage.removeItem('daybook.local.v1');
       }
       setPassphrase(''); setPassphraseAgain('');
+      succeeded = true;
     } catch (error) {
       cryptoKeyRef.current = null; readyRef.current = false;
-      setPassphraseError(error instanceof Error && /Reconnect|match|offline copy needs|saved offline copy needs/.test(error.message)
+      if (!auto) setPassphraseError(error instanceof Error && /Reconnect|match|offline copy needs|saved offline copy needs/.test(error.message)
         ? error.message : 'Could not open or safely save your planner. Check your passphrase and browser storage. Existing encrypted copies have not been discarded.');
     } finally { busyRef.current = false; setBusy(false); }
+    return succeeded;
+  };
+  const unlockPlanner = (event: FormEvent) => { event.preventDefault(); void unlockWith(passphrase); };
+
+  // Accounts that never chose a passphrase get a random key held in this browser (see planner-autokey).
+  // It opens the planner on its own: for a brand-new account (nothing in the cloud or on this device) a
+  // key is created first; for a device that already holds a key, that key is tried. Anything else, such
+  // as a passphrase account or a new device, falls through to the normal passphrase prompt.
+  const [autoTriedFor, setAutoTriedFor] = useState('');
+  const [autoBusy, setAutoBusy] = useState(false);
+  const userLockedRef = useRef(false);
+  const unlockWithRef = useRef(unlockWith); unlockWithRef.current = unlockWith;
+  const deviceKey = (): string | null => { try { return readAutoKey(localStorage, ownerId); } catch { return null; } };
+  const storedKey = deviceKey();
+  const plainLegacyPlanner = (() => { try { return !!localStorage.getItem('daybook.local.v1'); } catch { return true; } })();
+  const canAuto = !unlocked && !!ownerId && !recovery && !userLockedRef.current && autoTriedFor !== ownerId
+    && (storedKey ? plannerState.isSuccess || plannerState.isError
+      : plannerState.isSuccess && !plannerState.data?.payload && !hasStoredCache(ownerId) && !plainLegacyPlanner);
+  useEffect(() => {
+    if (!canAuto) return;
+    setAutoTriedFor(ownerId); setAutoBusy(true);
+    void (async () => {
+      let created = false;
+      try {
+        let key = deviceKey();
+        if (!key) { const made = getOrCreateAutoKey(localStorage, ownerId); key = made.key; created = made.created; }
+        const ok = await unlockWithRef.current(key, true);
+        if (!ok && created) clearAutoKey(localStorage, ownerId);
+      } catch { if (created) clearAutoKey(localStorage, ownerId); }
+      finally { setAutoBusy(false); }
+    })();
+  }, [canAuto, ownerId]);
+  const unlockOnDevice = async () => {
+    const key = deviceKey();
+    if (!key) return;
+    userLockedRef.current = false;
+    if (!(await unlockWithRef.current(key, true))) {
+      setPassphraseError('The key saved on this device could not open your planner. Enter your recovery key instead.');
+    }
   };
   const acceptRecovery = async () => {
     if (!recovery || !cryptoKeyRef.current || busyRef.current) return;
@@ -236,13 +280,14 @@ export function usePlannerVault(data: Data, setData: Dispatch<SetStateAction<Dat
     finally { busyRef.current = false; setBusy(false); }
   };
   const lockPlanner = async () => {
+    userLockedRef.current = true; // stay locked until the user unlocks; do not auto-unlock again
     const wasReady = readyRef.current;
     readyRef.current = false; setUnlocked(false);
     // Invalidate network callbacks immediately, but keep the key just long enough to cache the latest edit.
     epoch.current++;
     try { if (wasReady && cryptoKeyRef.current) await persistLocal(dataRef.current); }
     catch {
-      readyRef.current = wasReady; setUnlocked(wasReady); setSyncStatus('error');
+      userLockedRef.current = false; readyRef.current = wasReady; setUnlocked(wasReady); setSyncStatus('error');
       setPassphraseError('Could not lock safely because the latest edit could not be cached. Keep this tab open, export a backup or free browser storage, then retry.');
       return false;
     }
@@ -275,7 +320,8 @@ export function usePlannerVault(data: Data, setData: Dispatch<SetStateAction<Dat
   };
   return { ownerId, plannerState, saveMutation: { ...saveMutation, isPending: saveMutation.isPending || busy },
     passphrase, setPassphrase, passphraseAgain, setPassphraseAgain,
-    passphraseError, unlocked, online, syncStatus, tooLarge, recovery, busy, unlockPlanner, acceptRecovery, lockPlanner,
+    passphraseError, unlocked, online, syncStatus, tooLarge,
+    autoPending: canAuto || autoBusy, hasDeviceKey: !!storedKey, deviceKey, unlockOnDevice, recovery, busy, unlockPlanner, acceptRecovery, lockPlanner,
     checkpointBeforeReplace, restorePreImport, cryptoKeyRef, readyRef,
     hasCache: hasStoredCache(ownerId),
     syncNow: () => { lastAttemptedJsonRef.current = ''; tooLargeAtRef.current = 0; void saveEncrypted(dataRef.current); } };
