@@ -19,7 +19,8 @@
     "test:e2e:journal": "playwright test -c playwright.journal.config.mjs",
     "test:e2e:a11y": "playwright test -c playwright.a11y.config.mjs",
     "test:e2e:tuklas": "playwright test -c playwright.tuklas.config.mjs",
-    "test:e2e:planner": "playwright test -c playwright.planner.config.mjs"
+    "test:e2e:planner": "playwright test -c playwright.planner.config.mjs",
+    "test:e2e:vault": "playwright test -c playwright.vault.config.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",
