@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Redirect, Route, Switch, useLocation, Router as WouterRouter } from 'wouter';
 import { BookOpen, Brain, CalendarDays, Check, ChevronLeft, ChevronRight, ClipboardList, FileText, Flower2, FolderKanban, Inbox, LayoutTemplate, ListTodo, Moon, Plus, Repeat2, Search, Settings as SettingsIcon, Sparkles, Sun, Trash2, X, Pencil, Download, Upload, RotateCcw, CloudOff, LockKeyhole, History, ShieldCheck, AlertTriangle, LogOut, ArrowRight, RefreshCw, Flag, CircleHelp } from 'lucide-react';
-import hanayWordmarkLight from '@assets/hanay-wordmark-light.png';
-import hanayWordmarkDark from '@assets/hanay-wordmark-dark.png';
+import hanayLogo from '@assets/hanay-logo.webp';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { ClerkProvider, SignIn, SignUp, useAuth, useClerk, useUser } from '@clerk/react';
 import { publishableKeyFromHost } from '@clerk/react/internal';
@@ -69,8 +68,8 @@ type NoteDraft = Omit<Note,'id'>;
 const STORAGE_KEY='daybook.local.v1';
 const today=localDateKey;
 const dateOffset=offsetLocalDate;
-/** The hanay. wordmark: forest-green text for Daylight, pearl text for Midnight. Only one is shown and read aloud. */
-function BrandLogo(){return <span role="img" aria-label="HANAY" className="brand-logo-wrap"><img src={hanayWordmarkLight} alt="" aria-hidden="true" className="brand-logo brand-logo-light"/><img src={hanayWordmarkDark} alt="" aria-hidden="true" className="brand-logo brand-logo-dark"/></span>;}
+/** The hanay. by CHAOS ORIGINS crystal wordmark; the same artwork serves Daylight and Midnight. */
+function BrandLogo(){return <img src={hanayLogo} alt="HANAY" width={960} height={366} className="brand-logo"/>;}
 const greetingFor=(hour:number)=>hour<12?'Good morning':hour<18?'Good afternoon':'Good evening';
 const uid=()=>`${Date.now().toString(36)}-${Math.random().toString(36).slice(2,8)}`;
 const starter=():Data=>({
